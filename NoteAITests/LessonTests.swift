@@ -71,25 +71,25 @@ final class LessonTests: XCTestCase {
         let voice = TestNarrator()
         let player = LessonPlayer(file: temporaryFile(), narrator: voice)
         player.demo()
-        let stale = voice.finished
+        let stale = voice.started
         player.pause()
-        stale?()
+        stale?(1)
         XCTAssertEqual(player.library.current?.index, 0)
         player.play()
-        voice.finished?()
+        voice.started?(1)
         XCTAssertEqual(player.library.current?.index, 1)
-        let old = voice.finished
+        let old = voice.started
         player.seek(5)
-        old?()
+        old?(2)
         XCTAssertEqual(player.library.current?.index, 5)
-        voice.finished?()
+        voice.finished?(nil)
         XCTAssertTrue(player.ended)
         XCTAssertFalse(player.playing)
         player.play()
         XCTAssertEqual(player.library.current?.index, 0)
         let beforeExit = voice.finished
         player.select(nil)
-        beforeExit?()
+        beforeExit?(nil)
         XCTAssertNil(player.library.current)
         XCTAssertFalse(player.playing)
     }
@@ -158,9 +158,17 @@ final class LessonTests: XCTestCase {
 
 @MainActor
 private final class TestNarrator: LessonNarrating {
-    var finished: (() -> Void)?
-    func speak(_ sentence: String, finished: @escaping () -> Void) { self.finished = finished }
-    func stop() { finished = nil }
+    var started: ((Int) -> Void)?
+    var finished: ((String?) -> Void)?
+    func narrate(_ sentences: [String], started: @escaping (Int) -> Void, finished: @escaping (String?) -> Void) {
+        self.started = started
+        self.finished = finished
+        started(0)
+    }
+    func stop() {
+        started = nil
+        finished = nil
+    }
 }
 
 private actor LessonClient: LLMClient {

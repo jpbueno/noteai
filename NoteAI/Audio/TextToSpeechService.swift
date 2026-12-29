@@ -73,7 +73,7 @@ extension AVAudioPlayer: SpeechPlayback {}
 
 /// Reads the entire input through the configured speech connection, one part at a time.
 @MainActor
-final class TextToSpeechService: ObservableObject {
+final class TextToSpeechService: ObservableObject, LessonNarrating {
     enum PlaybackState: Equatable {
         case idle
         case loading
@@ -90,6 +90,9 @@ final class TextToSpeechService: ObservableObject {
     private let loadAudio: (URLRequest) async throws -> (Data, URLResponse)
     private let makePlayer: (Data) throws -> SpeechPlayback
     private var player: SpeechPlayback?
+    private var nextAudio: Task<(Data, URLResponse), Error>?
+    private var onSentence: ((Int) -> Void)?
+    private var onFinish: ((String?) -> Void)?
     private var progressTimer: Timer?
     private var currentTask: Task<Void, Never>?
     private var operationID = UUID()
@@ -143,6 +146,29 @@ final class TextToSpeechService: ObservableObject {
             return "Add an NVIDIA or OpenAI speech key in Settings > AI."
         }
         return "\(connection.provider.displayName) · \(connection.model)"
+    }
+
+    /// Learn supplies bounded sentences. Keep one connection and voice for the
+    /// whole run, and prepare just the next sentence while the current one plays.
+    func narrate(_ sentences: [String], started: @escaping (Int) -> Void, finished: @escaping (String?) -> Void) {
+        stop()
+        onFinish = finished
+        guard !sentences.isEmpty, sentences.allSatisfy({
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf8.count <= Self.maximumChunkUTF8Bytes
+        }) else {
+            fail("Invalid narration. Create a new lesson.")
+            return
+        }
+        guard let connection = connectionProvider() else {
+            fail("Add an NVIDIA or OpenAI speech key in Settings > AI to hear the lesson.")
+            return
+        }
+        onSentence = started
+        activeConnection = connection
+        activeVoice = connection.normalizedVoice(voiceProvider())
+        chunks = sentences
+        totalBytes = sentences.reduce(0) { $0 + $1.utf8.count }
+        loadNextChunk(operation: operationID)
     }
 
     func speak(_ text: String) {
@@ -201,6 +227,10 @@ final class TextToSpeechService: ObservableObject {
 
     func stop() {
         operationID = UUID()
+        onSentence = nil
+        onFinish = nil
+        nextAudio?.cancel()
+        nextAudio = nil
         currentTask?.cancel()
         currentTask = nil
         player?.stop()
@@ -233,17 +263,21 @@ final class TextToSpeechService: ObservableObject {
         }
         progress = Double(completedBytes) / Double(totalBytes)
         state = .loading
-        var request = URLRequest(url: connection.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(connection.apiKey)", forHTTPHeaderField: "Authorization")
-        let body = ["model": connection.model, "input": chunks[chunkIndex], "voice": selectedVoice, "response_format": connection.responseFormat]
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-
+        let prepared = nextAudio
+        nextAudio = nil
+        let request = speechRequest(chunks[chunkIndex], connection: connection)
         currentTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let (data, response) = try await loadAudio(request)
+                let result: (Data, URLResponse)
+                if let prepared {
+                    result = try await withTaskCancellationHandler {
+                        try await prepared.value
+                    } onCancel: { prepared.cancel() }
+                } else {
+                    result = try await loadAudio(request)
+                }
+                let (data, response) = result
                 guard operation == operationID, !Task.isCancelled else { return }
                 currentTask = nil
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -264,11 +298,26 @@ final class TextToSpeechService: ObservableObject {
                 player = audio
                 state = .playing
                 startProgressTimer(operation: operation)
+                if onSentence != nil, chunkIndex + 1 < chunks.count {
+                    let next = speechRequest(chunks[chunkIndex + 1], connection: connection)
+                    nextAudio = Task { [loadAudio] in try await loadAudio(next) }
+                }
+                onSentence?(chunkIndex)
             } catch {
                 guard operation == operationID, !Task.isCancelled else { return }
                 fail("Unable to generate speech. Check your connection and speech settings, then try again.")
             }
         }
+    }
+
+    private func speechRequest(_ text: String, connection: SpeechConnection) -> URLRequest {
+        var request = URLRequest(url: connection.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(connection.apiKey)", forHTTPHeaderField: "Authorization")
+        let body = ["model": connection.model, "input": text, "voice": selectedVoice, "response_format": connection.responseFormat]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        return request
     }
 
     private func speechErrorMessage(statusCode: Int, data: Data) -> String {
@@ -311,14 +360,18 @@ final class TextToSpeechService: ObservableObject {
             if chunkIndex < chunks.count {
                 loadNextChunk(operation: operation)
             } else {
+                let finished = onFinish
                 stop()
+                finished?(nil)
             }
         }
     }
 
     private func fail(_ message: String) {
+        let finished = onFinish
         stop()
         error = message
+        finished?(message)
     }
 
     static func saveTTSKey(_ key: String) {

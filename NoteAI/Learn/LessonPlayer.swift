@@ -1,53 +1,17 @@
-import AVFoundation
+import Foundation
 import Combine
-import NaturalLanguage
 
 @MainActor
 protocol LessonNarrating {
-    func speak(_ sentence: String, finished: @escaping () -> Void)
+    func narrate(_ sentences: [String], started: @escaping (Int) -> Void, finished: @escaping (String?) -> Void)
     func stop()
-}
-
-@MainActor
-final class MacNarrator: NSObject, LessonNarrating, AVSpeechSynthesizerDelegate {
-    private let voice = AVSpeechSynthesizer()
-    private var active: AVSpeechUtterance?
-    private var completion: (() -> Void)?
-
-    func speak(_ sentence: String, finished: @escaping () -> Void) {
-        stop()
-        let utterance = AVSpeechUtterance(string: sentence)
-        if let language = NLLanguageRecognizer.dominantLanguage(for: sentence) {
-            utterance.voice = AVSpeechSynthesisVoice(language: language.rawValue)
-        }
-        active = utterance
-        completion = finished
-        voice.delegate = self
-        voice.speak(utterance)
-    }
-
-    func stop() {
-        active = nil
-        completion = nil
-        voice.stopSpeaking(at: .immediate)
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let id = ObjectIdentifier(utterance)
-        Task { @MainActor [weak self] in
-            guard let self, let active = self.active, ObjectIdentifier(active) == id else { return }
-            let finished = self.completion
-            self.active = nil
-            self.completion = nil
-            finished?()
-        }
-    }
 }
 
 @MainActor
 final class LessonPlayer: ObservableObject {
     @Published private(set) var library = LessonLibrary()
     @Published private(set) var playing = false
+    @Published private(set) var buffering = false
     @Published private(set) var ended = false
     @Published private(set) var generating = false
     @Published private(set) var error: String?
@@ -63,7 +27,7 @@ final class LessonPlayer: ObservableObject {
 
     convenience init() {
         let directory = URL.applicationSupportDirectory.appending(path: AppEnvironment.storageNamespace)
-        self.init(file: directory.appending(path: "Learn/lessons.json"), narrator: MacNarrator())
+        self.init(file: directory.appending(path: "Learn/lessons.json"), narrator: TextToSpeechService())
     }
 
     init(file: URL, narrator: LessonNarrating) {
@@ -90,6 +54,7 @@ final class LessonPlayer: ObservableObject {
     func pause() {
         operation = UUID()
         playing = false
+        buffering = false
         narrator.stop()
     }
 
@@ -144,7 +109,7 @@ final class LessonPlayer: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 self.generating = false
                 if case SummarizationError.noAPIKey = error {
-                    self.error = "Set an API key for your text model in Settings, or try the offline demo."
+                    self.error = "Set an API key for your text model in Settings, or try the built-in demo."
                 } else if case SummarizationError.parseError = error {
                     self.error = "The model returned an invalid lesson. Try again or choose another model."
                 } else {
@@ -171,15 +136,20 @@ final class LessonPlayer: ObservableObject {
         playing = true
         let token = UUID()
         operation = token
-        let steps = lesson.script.steps
-        narrator.speak(steps[lesson.index].sentence) { [weak self] in
+        buffering = true
+        error = nil
+        let sentences = lesson.script.steps.dropFirst(lesson.index).map(\.sentence)
+        narrator.narrate(sentences) { [weak self] offset in
             guard let self, self.operation == token else { return }
-            if lesson.index + 1 < steps.count {
-                self.seek(lesson.index + 1)
-            } else {
-                self.playing = false
-                self.ended = true
-            }
+            self.buffering = false
+            self.library.seek(lesson.index + offset)
+            self.save()
+        } finished: { [weak self] message in
+            guard let self, self.operation == token else { return }
+            self.playing = false
+            self.buffering = false
+            self.ended = message == nil
+            self.error = message
         }
     }
 }

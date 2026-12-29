@@ -4,6 +4,10 @@ struct LearnView: View {
     let meetings: [Meeting]
     let audioBusy: Bool
     @StateObject private var player = LessonPlayer()
+    @AppStorage("ttsVoice") private var voice = "nova"
+    @State private var voices: [String] = []
+    @State private var speechModel = ""
+    @State private var defaultVoice = ""
     @State private var confirmDelete = false
     @State private var showScript = false
     @FocusState private var asking: Bool
@@ -20,6 +24,7 @@ struct LearnView: View {
                 } else {
                     intro
                 }
+                voiceControls
                 composer
                 if let lesson = player.library.current {
                     script(lesson)
@@ -32,6 +37,10 @@ struct LearnView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.notionWindowBG)
+        .onAppear { refreshVoiceOptions() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            if !player.playing { refreshVoiceOptions() }
+        }
         .onDisappear { player.cancel() }
         .onChange(of: audioBusy) { _, busy in if busy { player.cancel() } }
         .onChange(of: asking) { _, focused in if focused { player.pause() } }
@@ -63,7 +72,7 @@ struct LearnView: View {
             } else {
                 Label("Learn", systemImage: "play.rectangle").font(.headline)
                 Spacer()
-                Button("Play offline demo") { player.demo() }.disabled(audioBusy)
+                Button("Play demo") { player.demo() }.disabled(audioBusy)
             }
         }
         .disabled(player.generating)
@@ -77,6 +86,38 @@ struct LearnView: View {
                 .foregroundStyle(Theme.textSecondary)
         }
         .padding(.top, 18)
+    }
+
+    private func refreshVoiceOptions() {
+        let connection = SpeechConnection.current()
+        voices = connection?.availableVoices ?? []
+        defaultVoice = connection?.defaultVoice ?? ""
+        speechModel = connection.map { "\($0.provider.displayName) · \($0.model)" } ?? ""
+    }
+
+    @ViewBuilder
+    private var voiceControls: some View {
+        if voices.isEmpty {
+            Text("Add an NVIDIA or OpenAI speech key in Settings > AI for narration. You can still read the script.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+        } else {
+            HStack {
+                Picker("AI voice", selection: Binding(
+                    get: { voices.contains(voice) ? voice : defaultVoice },
+                    set: { voice = $0 }
+                )) {
+                    ForEach(voices, id: \.self) { name in Text(name.capitalized).tag(name) }
+                }
+                .fixedSize().disabled(player.playing || player.generating)
+                if player.buffering {
+                    ProgressView().controlSize(.small)
+                    Text("Generating speech…").font(.caption)
+                } else {
+                    Text("Playback sends narration to \(speechModel).")
+                        .font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
     }
 
     private var composer: some View {
@@ -110,9 +151,9 @@ struct LearnView: View {
                     contextEditor
                 }
                 let destination = LLMProviderType(rawValue: provider)?.displayName ?? LLMSelection.current().provider.displayName
-                let data = player.library.current != nil ? "your question and the current scene" :
+                let data = player.library.current != nil ? "both questions and the current scene" :
                     (player.context.isEmpty ? "your question" : "your question and the excerpt above")
-                Text("Sends \(data) to \(destination). Speech runs on this Mac.")
+                Text("Sends \(data) to \(destination). The lesson plays automatically.")
                     .font(.caption).foregroundStyle(Theme.textSecondary)
             }
         }

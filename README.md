@@ -15,6 +15,7 @@ The web version was permanently retired in JPB-191. NoteAI is a macOS applicatio
 - Live AI Solutions Architect insights and interactive questions during recording
 - Automatic meeting detection, transcript import, and post-meeting speaker context
 - Meeting history, search, summary editing, and Markdown/PDF export
+- Learn with narrated diagrams, sentence-by-sentence playback and nested follow-ups
 - Read to Me: paste text and listen with an AI voice, plus meeting read-aloud
 - Configurable LLM backends (OpenRouter, Anthropic, OpenAI, NVIDIA)
 
@@ -54,7 +55,17 @@ The app keeps UI orchestration thin by pushing reusable behavior into deeper dom
 
 Live recording shows speaker labels without asking you to identify speakers. After the meeting, edit speaker details in the transcript and regenerate the summary to use the updated context.
 
-Text AI defaults to GPT-6.1 Sol through NVIDIA Inference Hub. Settings > AI uses one provider/model selection for transcript summaries, section regeneration, follow-up drafts, and AI Solutions Architect insights and questions. Existing saved selections are preserved. Audio transcription uses on-device WhisperKit, and read-aloud uses its separate speech model.
+Text AI defaults to GPT-6.1 Sol through NVIDIA Inference Hub. Settings > AI uses one provider/model selection for transcript summaries, section regeneration, follow-up drafts, Learn lessons, and AI Solutions Architect insights and questions. Existing saved selections are preserved. Audio transcription uses on-device WhisperKit, and read-aloud uses its separate speech model.
+
+### Learn
+
+Open **Learn** in the sidebar. Choose **Play demo** for a short lesson about caching, or enter a question and select **Create lesson**. To discuss a meeting, choose **Use meeting excerpt**, review or edit the text, then create the lesson. The initial excerpt contains up to 6,000 characters from the summary and first 100 transcript segments.
+
+The selected text model generates a script and diagram labels. NoteAI draws each scene in SwiftUI and narrates with the AI voice selected in Learn or Read to Me. NVIDIA uses Gemini 3.8 Flash TTS with Sulafat by default. Direct OpenAI uses GPT-4o mini TTS. Use **Space** to pause or play, the arrows to step between sentences, or **Script** to jump to a sentence. **Pause & ask** starts a follow-up. **Back** (⌘[) returns to the sentence you asked about. Choose **New lesson** to see saved lessons and their nested follow-ups.
+
+Creating a lesson contacts the configured text provider. The first request includes the question and any excerpt you left in the editor. A follow-up includes your new question, the parent question, the current scene and the paused sentence. Playback, including the demo, sends scripted sentences to the displayed speech provider and prepares one sentence ahead. Speech requests may incur charges. Audio stays in memory. Without a speech connection you can read the script and step through the diagram manually. Lessons are generated explanations and may contain mistakes.
+
+Questions, generated scripts, branch links and playback positions are stored locally in `~/Library/Application Support/NoteAI/Learn/lessons.json`. The original excerpt is excluded, although explanations may repeat meeting details. Lesson history is independent of meeting history. Use the trash button on a lesson to delete it and its follow-ups.
 
 ### Read to Me
 

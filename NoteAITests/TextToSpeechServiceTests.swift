@@ -253,6 +253,62 @@ final class TextToSpeechServiceTests: XCTestCase {
         XCTAssertFalse(service.error?.contains("fixture-key") == true)
     }
 
+    func testLessonNarrationPrefetchesOneSentenceAndAdvancesOnlyOnPlayback() async throws {
+        let transport = ControlledSpeechTransport()
+        let audio = TestSpeechPlayback()
+        let service = makeService(transport: transport, player: audio)
+        var spoken: [Int] = []
+        var completed = false
+        service.narrate(["First.", "Second.", "Third."], started: { spoken.append($0) }) { error in
+            XCTAssertNil(error)
+            completed = true
+        }
+        await waitUntil { transport.requests.count == 1 }
+        XCTAssertTrue(spoken.isEmpty)
+        transport.succeed(0)
+        await waitUntil { transport.requests.count == 2 }
+        let body = try jsonBody(transport.requests[1])
+        XCTAssertEqual(body["model"], "gcp/google/gemini-3.8-flash-tts")
+        XCTAssertEqual(body["input"], "Second.")
+        XCTAssertEqual(body["voice"], "Sulafat")
+        XCTAssertEqual(body["response_format"], "wav")
+        transport.succeed(1)
+        await waitUntil { transport.completedRequests.contains(1) }
+        XCTAssertEqual(spoken, [0])
+        XCTAssertEqual(transport.requests.count, 2)
+        audio.finish()
+        await waitUntil { transport.requests.count == 3 }
+        XCTAssertEqual(spoken, [0, 1])
+        transport.succeed(2)
+        audio.finish()
+        await waitUntil { spoken.count == 3 }
+        XCTAssertFalse(completed)
+        audio.finish()
+        await waitUntil { completed }
+        XCTAssertEqual(spoken, [0, 1, 2])
+    }
+
+    func testLessonStopDropsPrefetchAndMissingKeyDoesNotStartSpeech() async {
+        let transport = ControlledSpeechTransport()
+        let service = makeService(transport: transport)
+        var spoken: [Int] = []
+        service.narrate(["First.", "Second."], started: { spoken.append($0) }) { _ in XCTFail("Canceled") }
+        await waitUntil { transport.requests.count == 1 }
+        transport.succeed(0)
+        await waitUntil { transport.requests.count == 2 }
+        service.stop()
+        transport.succeed(1)
+        await waitUntil { transport.completedRequests.contains(1) }
+        XCTAssertEqual(spoken, [0])
+        XCTAssertEqual(service.state, .idle)
+
+        let disconnected = makeService(transport: transport, connection: nil)
+        var failure: String?
+        disconnected.narrate(["Private."], started: { _ in XCTFail("Unexpected playback") }) { failure = $0 }
+        XCTAssertTrue(failure?.contains("Settings") == true)
+        XCTAssertEqual(transport.requests.count, 2)
+    }
+
     private func makeService(
         transport: ControlledSpeechTransport,
         player: TestSpeechPlayback? = nil,

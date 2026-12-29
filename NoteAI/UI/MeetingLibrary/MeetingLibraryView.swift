@@ -7,6 +7,7 @@ enum SidebarSelection: Hashable {
     case home
     case meetingsList
     case readToMe
+    case learn
     case meeting(UUID)
 }
 
@@ -301,6 +302,8 @@ struct MeetingLibraryView: View {
             return "Overview"
         case .meetingsList:
             return "Meetings"
+        case .learn:
+            return "Learn"
         case .readToMe:
             return "Read to Me"
         case .meeting(let id):
@@ -319,6 +322,8 @@ struct MeetingLibraryView: View {
             return LibraryListPresentation.SidebarItemKind.home.icon
         case .meetingsList, .meeting:
             return LibraryListPresentation.SidebarItemKind.meeting.icon
+        case .learn:
+            return "play.rectangle"
         case .readToMe:
             return "speaker.wave.2"
         }
@@ -335,7 +340,7 @@ struct MeetingLibraryView: View {
             return LibraryListPresentation.SidebarItemKind.home.tint
         case .meetingsList, .meeting:
             return LibraryListPresentation.SidebarItemKind.meeting.tint
-        case .readToMe:
+        case .readToMe, .learn:
             return Theme.accent
         }
     }
@@ -422,6 +427,7 @@ struct MeetingLibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     homeSidebarRow(layout: layout)
+                    sidebarTool(.learn, layout: layout) { selection = .learn }
                     readToMeSidebarRow(layout: layout)
 
                     sidebarSection(
@@ -791,14 +797,16 @@ struct MeetingLibraryView: View {
     }
 
     private func readToMeSidebarRow(layout: CommandCenterLayout) -> some View {
-        Button {
-            selection = .readToMe
-        } label: {
+        sidebarTool(.readToMe, layout: layout) { selection = .readToMe }
+    }
+
+    private func sidebarTool(_ tab: SidebarSelection, layout: CommandCenterLayout, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: "speaker.wave.2")
+                Image(systemName: notionTabIcon(for: tab))
                     .font(.system(size: layout.smallFontSize))
                     .foregroundStyle(Theme.textTertiary)
-                Text("Read to Me")
+                Text(notionTabTitle(for: tab))
                     .font(.system(size: layout.bodyFontSize, weight: .medium))
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
@@ -807,7 +815,7 @@ struct MeetingLibraryView: View {
             .padding(.vertical, round(6 * layout.scale))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                selection == .readToMe ? Theme.notionSelectedBG : Color.clear,
+                selection == tab ? Theme.notionSelectedBG : Color.clear,
                 in: RoundedRectangle(cornerRadius: 6)
             )
         }
@@ -851,7 +859,10 @@ struct MeetingLibraryView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if case .readToMe = selection {
+        if case .learn = selection {
+            LearnView(meetings: meetingManager.meetings,
+                      audioBusy: meetingManager.state != .idle || ttsService.state != .idle)
+        } else if case .readToMe = selection {
             ReadToMeView(text: $readToMeText, tts: ttsService)
         } else if meetingManager.state == .processing {
             processingView

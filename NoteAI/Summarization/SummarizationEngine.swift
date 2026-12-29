@@ -92,6 +92,12 @@ final class SummarizationEngine {
         return try await complete(prompt: prompt, context: request)
     }
 
+    func lesson(_ request: LessonRequest) async throws -> LessonScript {
+        let context = try buildRequestContext()
+        let response = try await context.client.complete(prompt: request.prompt(), model: context.model)
+        return try LessonScript.parse(response)
+    }
+
     // MARK: - Client construction
 
     private struct LLMRequestContext {
